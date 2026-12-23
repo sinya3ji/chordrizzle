@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+local/
+*.wav
+*.flac
+*.7z
