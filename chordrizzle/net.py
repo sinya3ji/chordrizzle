@@ -15,7 +15,7 @@ class Config:
     layers: int = 6
     heads: int = 8
     hidden: int = 704
-    context: int = 2048  # one piano phrase needs about 350; the rest is room for more instruments
+    context: int = 2048  # one phrase for piano and bass needs about 350; the rest is room for more instruments
     dropout: float = 0.1
 
     def as_dict(self):

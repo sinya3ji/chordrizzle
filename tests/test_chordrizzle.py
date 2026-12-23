@@ -1,5 +1,6 @@
 """Run with: python -m unittest discover -s tests"""
 import hashlib
+import json
 import random
 import sys
 import tempfile
@@ -7,11 +8,16 @@ import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "evals")]
+import make_dataset  # noqa: E402
+import model_check  # noqa: E402
 from chordrizzle import tokenizer as T  # noqa: E402
 from chordrizzle.heat import HeatGuard  # noqa: E402
-from chordrizzle.phrase import score, to_phrase  # noqa: E402
-from render.perform import perform  # noqa: E402
+from chordrizzle.check import faults  # noqa: E402
+from chordrizzle.phrase import fit_transpose, player, score, to_phrase  # noqa: E402
+from render.perform import perform, perform_bass  # noqa: E402
+from rulegen.bass import HIGH, INSTRUMENT, LOW  # noqa: E402
 from rulegen.limits import problems, stats  # noqa: E402
 from rulegen.mellow import generate  # noqa: E402
 from rulegen.refill import refill  # noqa: E402
@@ -48,7 +54,7 @@ class Tokens(unittest.TestCase):
 
     def test_same_performance(self):
         for seed in list(SEEDS)[:200]:
-            p = generate(seed)
+            p = generate(seed, 3)
             m, s = p["meta"], score(p)
             again = to_phrase(s, m["tempo"], m["swing"], m["transpose"], m["seed"])
             a, b = perform(p)[0], perform(again)[0]
@@ -58,7 +64,7 @@ class Tokens(unittest.TestCase):
         """An invented second instrument survives the round trip and leaves the piano tokens alone."""
         rng = random.Random(2)
         for seed in list(SEEDS)[:300]:
-            s = score(generate(seed))
+            s = score(generate(seed, 3))
             other = {(rng.randrange(384), rng.randrange(30, 90)) for _ in range(40)}
             other = [(at, rng.randint(1, 96), pitch, rng.randint(1, 127), rng.choice(T.VOICES), 5) for at, pitch in other]
             mixed = sorted([(*n, 0) for n in s["notes"]] + other)
@@ -85,6 +91,31 @@ class Tokens(unittest.TestCase):
             piano = [n for n in s["notes"] if n[5] == 0]
             self.assertEqual(T.encode(piano, s["key"], s["chords"]), T.encode(plain(piano), s["key"], s["chords"]))
 
+    def test_bass_survives(self):
+        """Tokens, a line of JSON and back: piano and bass are played exactly as before."""
+        self.assertEqual(T.INSTRUMENTS[INSTRUMENT], "bass")
+        for seed in list(SEEDS)[:300]:
+            p = generate(seed, 4 + seed % 3)
+            m, s = p["meta"], score(p)
+            item = json.loads(json.dumps(T.decode(T.encode(s["notes"], s["key"], s["chords"]))))
+            again = to_phrase(item, m["tempo"], m["swing"], m["transpose"], m["seed"])
+            self.assertEqual(again["bass"], p["bass"])
+            self.assertEqual(perform(again), perform(p))
+            self.assertEqual(perform_bass(again), perform_bass(p))
+        self.assertNotIn("bass", to_phrase(score(generate(6000, 3)), 70, 0.5, 0, 1))
+
+    def test_key_that_fits(self):
+        """A wrong key is moved to one in which the bass can be played, and an impossible phrase is noticed."""
+        for seed in list(SEEDS)[:300]:
+            p = generate(seed, 4)
+            notes, key = score(p)["notes"], p["meta"]["transpose"]
+            self.assertEqual(fit_transpose(notes, key), key)
+            for wanted in (-5, 0):
+                t = fit_transpose(notes, wanted)
+                self.assertTrue(all(LOW <= n[2] + t <= HIGH for n in notes if player(n) == INSTRUMENT))
+            self.assertIsNone(fit_transpose([(*n[:2], n[2] - 12 * (player(n) == INSTRUMENT and n[0] == 0), *n[3:]) for n in notes]
+                                            + [(0, 48, 45, 60, "bass", 1)], key))
+
     def test_ids_never_move(self):
         """Piano token ids are part of the file format of trained weights."""
         s = score(generate(6000, 3))
@@ -106,11 +137,41 @@ class Refill(unittest.TestCase):
         """Rewriting bars 3-5 keeps every other note and stays within the limits."""
         for seed in range(8000, 8200):
             p = generate(seed, 3)
-            notes, _ = refill(p, 3, 6, 1)
+            again, _ = refill(p, 3, 6, 1)
+            notes = again["notes"]
             keep = lambda x: [n for n in x if not 144 <= n.start < 288]  # noqa: E731
             self.assertEqual(sorted(keep(notes), key=repr), sorted(keep(p["notes"]), key=repr))
-            again = {"meta": p["meta"], "notes": notes}
             self.assertEqual(problems(stats(again, perform(again)[0])), [], f"seed {seed}")
+
+
+    def test_refill_with_bass(self):
+        """The bass is written again under the new melody, and the bars around stay as they were."""
+        for seed in range(8000, 8200):
+            p = generate(seed, 4)
+            again, _ = refill(p, 2, 6, 1)
+            for part in ("notes", "bass"):
+                keep = lambda x: sorted((n for n in x if not 96 <= n.start < 288), key=repr)  # noqa: E731
+                self.assertEqual(keep(again[part]), keep(p[part]))
+            self.assertNotEqual(again["notes"], p["notes"])
+            self.assertEqual(faults(again), [], f"seed {seed}")
+        with self.assertRaises(ValueError):
+            refill(generate(8000, 6), 2, 6, 1)
+
+
+class Evaluation(unittest.TestCase):
+    def test_model_check(self):
+        """Rule phrases pass, and a missing bass, a broken line and a copied phrase are all counted."""
+        rows = [json.loads(json.dumps(make_dataset.make(seed, 4))) for seed in range(7000, 7040)]
+        self.assertTrue(all(len(n) == 6 for r in rows for n in r["notes"]))
+        self.assertTrue(all(len(n) == 5 for n in make_dataset.make(next(x for x in range(7000, 7040) if make_dataset.make(x, 3)), 3)["notes"]))
+        known = model_check.Known(rows[:20])
+        out, _ = model_check.describe("rules", rows[20:], known, True)
+        self.assertEqual((out["break a limit"], out["unreadable"], out["bars that start on the root"]), (0, 0, 1.0))
+        no_bass = {**rows[21], "notes": [n for n in rows[21]["notes"] if n[5] == 0]}
+        broken = {k: v for k, v in rows[22].items() if k != "notes"} | {"error": "no task"}
+        out, _ = model_check.describe("model", [rows[0], no_bass, broken, {**rows[23], "no_key": True}], known, True)
+        self.assertEqual((out["unreadable"], out["same phrase as a training phrase"]), (1, 1))
+        self.assertEqual(out["limits"], {"no bass": 1, "no key fits": 1})
 
 
 class Heat(unittest.TestCase):

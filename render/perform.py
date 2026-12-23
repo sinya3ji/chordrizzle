@@ -10,6 +10,11 @@ from rulegen.bass import HIGH, LOW
 from rulegen.theory import BAR, BEAT, CHORDS
 
 
+def length(phrase):
+    """Grid steps of the written bars: eight, unless the phrase says otherwise."""
+    return phrase["meta"].get("bars", 8) * BAR
+
+
 class Drift:
     """1/f-like timing drift: neighbouring notes drift together, as people do."""
 
@@ -40,10 +45,11 @@ def closing_chord(phrase):
     line = [n for n in phrase["notes"] if n.voice == "melody"]
     final = line[-1].pitch
     tops = [p for p in range(final - 4, final + 5) if p % 12 in home.stable and p > voicing[-1] + 1]
-    low = [] if "bass" in phrase else [(8 * BAR, BAR, bass, 36, "bass")]  # a bass player takes this note
-    out = low + [(8 * BAR, BAR, p, 30, "chord") for p in voicing]
+    end = length(phrase)
+    low = [] if "bass" in phrase else [(end, BAR, bass, 36, "bass")]  # a bass player takes this note
+    out = low + [(end, BAR, p, 30, "chord") for p in voicing]
     if tops:
-        out.append((8 * BAR, BAR, min(tops, key=lambda p: (abs(p - final), p)), line[-1].vel - 6, "melody"))
+        out.append((end, BAR, min(tops, key=lambda p: (abs(p - final), p)), line[-1].vel - 6, "melody"))
     return out
 
 
@@ -52,12 +58,13 @@ def timing(phrase):
     meta = phrase["meta"]
     rng = random.Random(f"perform-{meta['performer']}-{meta['seed']}")
     notes = [(n.start, n.dur, n.pitch, n.vel, n.voice) for n in phrase["notes"]] + closing_chord(phrase)
-    end_grid = 9 * BAR if any(n[0] >= 8 * BAR for n in notes) else 8 * BAR
+    total = length(phrase)
+    end_grid = total + BAR if any(n[0] >= total for n in notes) else total
     step = 60 / meta["tempo"] / BEAT
 
     def clock(g):
         """Grid position to seconds, slowing down slightly over the last bar of the phrase."""
-        whole = 7 * BAR
+        whole = total - BAR
         t = min(g, whole) * step
         if g > whole:
             x = g - whole
@@ -82,7 +89,7 @@ def perform(phrase, tail=2.6):
         group = sorted((n for n in notes if n[0] == start), key=lambda n: n[2])
         t0 = max(0.0, clock(swung(start)) + slots[start])
         chord = [n for n in group if n[4] in ("bass", "chord", "echo")]
-        closing = start >= 8 * BAR
+        closing = start >= length(phrase)
         roll = rng.uniform(0.018, 0.032) if len(chord) >= 4 else rng.uniform(0.006, 0.014)
         roll = 0.055 if closing else roll
         for k, n in enumerate(chord):
@@ -120,11 +127,11 @@ def perform_bass(phrase):
     meta = phrase["meta"]
     _, _, end_grid, clock, swung, slots = timing(phrase)
     notes = [(n.start, n.dur, n.pitch, n.vel) for n in phrase["bass"]]
-    if end_grid > 8 * BAR:  # the closing chord goes home, and the bass with it
+    if end_grid > length(phrase):  # the closing chord goes home, and the bass with it
         home = 0 if meta["tonic"] == "C" else 9
         near = [p for p in meta["bass_roots"] if p % 12 == home]
         options = near or [p for p in range(LOW - meta["transpose"], HIGH - meta["transpose"] + 1) if p % 12 == home]
-        notes.append((8 * BAR, BAR, min(options, key=lambda p: abs(p - notes[-1][2])), notes[-1][3] - 3))
+        notes.append((length(phrase), BAR, min(options, key=lambda p: abs(p - notes[-1][2])), notes[-1][3] - 3))
     starts = []
     for g, *_ in notes:  # where the piano plays too, use its timing; elsewhere drift along with it
         slot = max((s for s in slots if s <= g), default=min(slots))

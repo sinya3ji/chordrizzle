@@ -101,6 +101,19 @@ def moves_ok(moves):
             and sum(m.startswith("step") for m in moves) <= MAX_STEPS)
 
 
+def rewrite_bass(rng, bars, roots, moves, piano, transpose, first, last, tries=300):
+    """New notes for bars first..last-1 under a new melody. moves: those of the whole old line.
+
+    The roots stay, so the bars around them still lead where they did. Returns (notes, all moves) or None."""
+    melody, held = [n for n in piano if n[3] == "melody"], ringing(piano)
+    for _ in range(tries):
+        notes, new = draw(rng, bars, roots, melody, held, transpose)
+        whole = list(moves[:first]) + new[first:last] + list(moves[last:])
+        if moves_ok(whole):
+            return [n for n in notes if first * BAR <= n[0] < last * BAR], whole
+    return None
+
+
 def write_bass(rng, bars, loop, piano, transpose, tries=300):
     """bars: 8 x (chord, voicing, piano bass). piano: (start, dur, pitch, voice). Pitches in the stored key."""
     roots = root_line(rng, loop, transpose)

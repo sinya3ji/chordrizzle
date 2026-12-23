@@ -22,7 +22,7 @@ VOCAB = 576
 STEPS = 48  # grid steps per bar
 
 # The order is part of the format: only ever append.
-INSTRUMENTS = ("piano",)
+INSTRUMENTS = ("piano", "bass")  # a note carries the place in this list
 VOICES = ("bass", "chord", "echo", "melody")
 KEYS = ("C", "Am")
 CHORD_NAMES = ("Cmaj9", "C69", "Dm9", "Dm7", "Em7", "Fmaj7", "Fmaj9", "G9sus", "G6", "Am7", "Am9")

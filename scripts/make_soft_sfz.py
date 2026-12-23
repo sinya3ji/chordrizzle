@@ -44,8 +44,7 @@ def measure(piano, key):
     return level, max(peaks)[1]
 
 
-def main():
-    src = Path(sys.argv[1])
+def make(src):
     text = src.read_text()
     regions = []
     for group in text.split("<group>")[1:]:
@@ -87,4 +86,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    make(Path(sys.argv[1]))

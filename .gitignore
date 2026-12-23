@@ -5,3 +5,6 @@ local/
 *.wav
 *.flac
 *.7z
+*.pt
+*.part
+.claude/

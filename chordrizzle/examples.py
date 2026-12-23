@@ -6,7 +6,7 @@ import torch
 from . import tokenizer as T
 from .phrase import read  # noqa: F401
 
-KINDS = ("bar", "position", "voice", "pitch", "duration", "velocity", "special")
+KINDS = ("bar", "position", "instrument", "voice", "pitch", "duration", "velocity", "special")
 
 
 class Phrases:

@@ -4,7 +4,9 @@ Usage: python write.py --model best.pt --like test.jsonl --out FILE.jsonl --task
                        [--rows 0:500] [--first 3 --last 6] [--temperature 1.0] [--top-p 1.0] [--seed 0] [--heat-log F]
 
 One draw per row. Nothing is repaired, repeated or dropped: the raw tokens are saved, and a
-sequence that cannot be read gets an "error" instead of notes.
+sequence that cannot be read gets an "error" instead of notes. The model does not know in which
+key a phrase will sound: "transpose" is moved to the nearest key in which every part is in range,
+and "no_key" marks a phrase that has none.
 """
 import argparse
 import json
@@ -18,6 +20,7 @@ from chordrizzle import tokenizer as T  # noqa: E402
 from chordrizzle.examples import read  # noqa: E402
 from chordrizzle.heat import HeatGuard  # noqa: E402
 from chordrizzle.net import load  # noqa: E402
+from chordrizzle.phrase import fit_transpose  # noqa: E402
 
 TASKS = {"full": T.FULL, "fill": T.FILL, "cont": T.CONT}
 
@@ -36,8 +39,9 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--batch", type=int, default=250)
     ap.add_argument("--heat-log")
+    ap.add_argument("--threads", type=int, default=3)
     a = ap.parse_args()
-    torch.set_num_threads(3)
+    torch.set_num_threads(a.threads)
     guard = HeatGuard(a.heat_log) if a.heat_log else None
     if guard and guard.check(force=True):
         return 75
@@ -52,7 +56,7 @@ def main():
     out = []
     for i in range(0, len(rows), a.batch):
         out += model.write(prompts[i : i + a.batch], a.temperature, a.top_p, seed=a.seed + i, between=guard.check if guard else None)
-    bad = 0
+    bad = moved = stuck = 0
     with a.out.open("w") as f:
         for r, ids in zip(rows, out):
             row = {k: r[k] for k in ("seed", "key", "chords", "tempo", "swing", "transpose")}
@@ -60,12 +64,19 @@ def main():
             if a.task != "full":
                 row |= {"first": a.first, "last": a.last if a.task == "fill" else len(r["chords"])}
             try:
-                row["notes"] = [n[:5] for n in T.decode(ids)["notes"]]
+                row["notes"] = T.decode(ids)["notes"]
+                key = fit_transpose(row["notes"], r["transpose"])
+                if key is None:
+                    row["no_key"] = True
+                    stuck += 1
+                else:
+                    moved += key != r["transpose"]
+                    row["transpose"] = key
             except T.FormatError as e:
                 row["error"] = str(e)
                 bad += 1
             f.write(json.dumps(row) + "\n")
-    print(json.dumps({"task": a.task, "written": len(rows), "unreadable": bad, "temperature": a.temperature, "top_p": a.top_p,
+    print(json.dumps({"task": a.task, "written": len(rows), "unreadable": bad, "moved to another key": moved, "no key fits": stuck, "temperature": a.temperature, "top_p": a.top_p,
                       "model_step": saved["state"]["step"], "highest": guard.top if guard else None}))
 
 

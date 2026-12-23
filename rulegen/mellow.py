@@ -54,7 +54,7 @@ RULES[5] = {**RULES[4], "backing": 4, "spread": False}
 # Version 6: version 5, with the notes spread over both bars of a phrase.
 RULES[6] = {**RULES[5], "spread": True}
 ACROSS = (2, 4)  # notes held over a bar line in eight bars: some, but not at every bar line
-LATEST = 3  # piano alone; versions 4 to 6 have to be asked for
+LATEST = 4  # versions 5 and 6 have to be asked for
 
 
 @dataclass
@@ -158,6 +158,11 @@ def replace_melody(phrase, version):
     return {**phrase, "meta": {**old, "version": version, **info}, "notes": notes}
 
 
+def open_keys(top, low, lowest_chord_note, highest=0):
+    """Transpositions that keep the melody around the middle of the keyboard and the bass clear."""
+    return [t for t in range(-5, highest + 1) if top + t <= 74 and low + t >= 57 and theory.BASS_LO + t >= 36 and lowest_chord_note + t >= 46]
+
+
 def generate(seed, version=LATEST):
     rules = RULES[version]
     if "backing" in rules:
@@ -192,9 +197,7 @@ def generate(seed, version=LATEST):
     notes.sort(key=lambda x: (x.start, x.pitch))
     tempo = rng.choice(range(68, 81))
     swing = rng.choice([0.50, 0.53, 0.55, 0.57])
-    # Sounding key: keep the melody around the middle of the keyboard and the bass clear.
-    keys = [t for t in range(-5, rules["highest_key"] + 1) if top + t <= 74 and low + t >= 57 and theory.BASS_LO + t >= 36 and min(map(min, shapes)) + t >= 46]
-    transpose = rng.choice(keys)
+    transpose = rng.choice(open_keys(top, low, min(map(min, shapes)), rules["highest_key"]))
     meta = {"performer": "mellow", "version": version, "seed": seed, "tonic": tonic, "chords": [c.name for c in loop],
             "voicings": [list(v) for v in shapes], "bass": list(basses), "pattern": main, "pattern_2": second,
             "tempo": tempo, "swing": swing, "transpose": transpose, **info}

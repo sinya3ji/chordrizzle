@@ -15,7 +15,8 @@ from rulegen.theory import CHORDS, SCALE, voicings  # noqa: E402
 
 SEEDS = range(5000, 5300)
 # Taken before the next version was written: score, meta and performance of seeds 5000-5099.
-FROZEN = {1: "85ad68d1224b5774", 2: "81f8d2dad238e990", 3: "e94121bdfb5a4440", 4: "1c5577426fdf1289"}
+FROZEN = {1: "85ad68d1224b5774", 2: "81f8d2dad238e990", 3: "e94121bdfb5a4440", 4: "1c5577426fdf1289",
+          5: "b90bc2ed3882cf8d", 6: "00687c2c05bb923f"}
 
 
 class Rules(unittest.TestCase):

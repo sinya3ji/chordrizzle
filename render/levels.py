@@ -1,6 +1,8 @@
 """Loudness by ffmpeg (EBU R128), plain gain only: no compressor and no limiter."""
 import json
 import subprocess
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -15,10 +17,23 @@ def measure(path):
     return float(m["input_i"]), float(m["input_tp"])
 
 
-def save_at(path, x, lufs, ceiling=-1.5):
-    """Write x at the given loudness. Returns (loudness, true peak); raises if peaks would clip."""
+def loudness(x):
+    """Integrated loudness of samples, whatever their level."""
+    gain = 0.5 / (np.abs(x).max() + 1e-12)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "level.wav"
+        sf.write(path, x * gain, SR, subtype="FLOAT")
+        return measure(path)[0] - 20 * np.log10(gain)
+
+
+def save_at(path, x, lufs, ceiling=-1.5, quieter=False):
+    """Write x at the given loudness. Returns (loudness, true peak).
+
+    If peaks would clip: raise, or with quieter=True turn the whole file down just enough."""
     sf.write(path, x / (np.abs(x).max() + 1e-9) * 0.5, SR, subtype="FLOAT")
-    level, _ = measure(path)
+    level, peak = measure(path)
+    if quieter:
+        lufs = min(lufs, level + ceiling - 0.1 - peak)
     y = x / (np.abs(x).max() + 1e-9) * 0.5 * 10 ** ((lufs - level) / 20)
     sf.write(path, y, SR, subtype="PCM_24")
     level, peak = measure(path)

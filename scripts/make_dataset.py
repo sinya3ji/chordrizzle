@@ -1,6 +1,8 @@
 """Build the training, validation and test phrases from the rules.
 
-Usage: python make_dataset.py --out DIR [--train 10000]
+Usage: python make_dataset.py --out DIR [--train 10000] [--version 4]
+
+Version 4 is piano and bass, version 3 piano alone.
 
 Only phrases of the form ".ABE" (two bars of chords, then the melody) are kept. A phrase has
 two rule combinations: harmony (chords and accompaniment patterns) and rhythm (melody cells and
@@ -15,13 +17,15 @@ import json
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from chordrizzle.phrase import score  # noqa: E402
-from rulegen.mellow import generate  # noqa: E402
+from rulegen.bass import INSTRUMENT  # noqa: E402
+from rulegen.mellow import LATEST, RULES, generate  # noqa: E402
 
-VERSION, FORM = 3, ".ABE"
+FORM = ".ABE"
 FIRST_SEED, FIRST_TEST_SEED = 1_000_000, 2_000_000
 
 
@@ -29,8 +33,8 @@ def aside(text):
     return int(hashlib.sha256(text.encode()).hexdigest(), 16) % 5 == 0
 
 
-def make(seed):
-    phrase = generate(seed, VERSION)
+def make(seed, version):
+    phrase = generate(seed, version)
     m = phrase["meta"]
     if m["form"] != FORM:
         return None
@@ -47,6 +51,7 @@ def main():
     ap.add_argument("--val", type=int, default=600)
     ap.add_argument("--test", type=int, default=2000)
     ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--version", type=int, default=LATEST, choices=RULES)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     want = {"train": a.train, "val": a.val, "test": a.test}
@@ -55,7 +60,7 @@ def main():
         for names, first in ((("train", "val"), FIRST_SEED), (("test",), FIRST_TEST_SEED)):
             seed = first
             while any(len(sets[n]) < want[n] for n in names):
-                for row in pool.map(make, range(seed, seed + 3000), chunksize=100):
+                for row in pool.map(partial(make, version=a.version), range(seed, seed + 3000), chunksize=100):
                     count["seeds tried"] += 1
                     if row is None:
                         count["other form"] += 1
@@ -77,7 +82,7 @@ def main():
                     seen.add(key)
                     sets[name].append(row)
                 seed += 3000
-    report = {"rules_version": VERSION, "form": FORM, "count": dict(count)}
+    report = {"rules_version": a.version, "form": FORM, "count": dict(count)}
     for name, rows in sets.items():
         text = "".join(json.dumps(r) + "\n" for r in rows)
         (a.out / f"{name}.jsonl").write_text(text)
@@ -85,6 +90,7 @@ def main():
         report[name] = {"phrases": len(rows), "different melodies": len({tune(r) for r in rows}),
                         "harmony combinations": len({r["harmony"] for r in rows}), "rhythm combinations": len({r["rhythm"] for r in rows}),
                         "notes per phrase": round(sum(len(r["notes"]) for r in rows) / len(rows), 1),
+                        "bass notes per phrase": round(sum(len(n) > 5 and n[5] == INSTRUMENT for r in rows for n in r["notes"]) / len(rows), 1),
                         "sha256": hashlib.sha256(text.encode()).hexdigest()}
     for part in ("harmony", "rhythm"):
         both = {r[part] for r in sets["train"]} & {r[part] for r in sets["val"]}
