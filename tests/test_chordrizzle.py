@@ -76,7 +76,7 @@ class Tokens(unittest.TestCase):
     def test_piano_and_bass(self):
         """Phrases with a bass line fit the format as it is, and the piano keeps its own tokens."""
         for seed in list(SEEDS)[:300]:
-            s = score(generate(seed, 4))
+            s = score(generate(seed, 4 + seed % 3))
             self.assertEqual({n[5] for n in s["notes"]}, {0, 1})
             for task in (T.FULL, T.FILL, T.CONT):
                 tokens = T.encode(s["notes"], s["key"], s["chords"], task, 2, 5)

@@ -6,7 +6,7 @@ line knows where it is going instead of wandering note by note.
 """
 import math
 
-from .theory import BAR, SCALE, weighted
+from .theory import BAR, BEAT, SCALE, weighted
 
 LO, HI = 62, 76
 MAX_LEAP = 7
@@ -37,6 +37,30 @@ ENDINGS = [
     ((24, 12), (36, 12), (48, 42)),
     ((6, 12), (18, 30), (54, 36)),
 ]
+# Notes in both bars, a beat or two apart, instead of one burst and a long wait.
+SPREAD_CELLS = [
+    ((0, 18), (18, 12), (36, 12), (54, 18), (72, 18)),
+    ((6, 12), (18, 18), (42, 18), (60, 12), (72, 18)),
+    ((12, 6), (18, 18), (36, 12), (48, 24), (78, 12)),
+    ((0, 12), (12, 18), (36, 18), (54, 6), (60, 12), (72, 18)),
+    ((6, 6), (12, 24), (36, 12), (48, 18), (66, 6), (72, 18)),
+    ((0, 24), (24, 12), (36, 18), (54, 18), (78, 12)),
+    ((12, 12), (24, 18), (48, 18), (66, 12), (78, 12)),
+    ((0, 6), (6, 18), (24, 18), (48, 6), (54, 18), (72, 18)),
+    ((6, 18), (24, 6), (30, 18), (54, 12), (66, 24)),
+    ((0, 12), (18, 18), (42, 18), (60, 6), (66, 24)),
+    ((12, 6), (18, 6), (24, 24), (48, 12), (60, 12), (72, 18)),
+    ((0, 18), (24, 12), (48, 18), (66, 24)),
+]
+SPREAD_ENDINGS = [
+    ((0, 12), (12, 12), (36, 12), (48, 12), (60, 30)),
+    ((6, 6), (12, 24), (36, 12), (48, 18), (66, 24)),
+    ((0, 18), (18, 18), (42, 12), (54, 36)),
+    ((12, 12), (24, 18), (48, 12), (60, 30)),
+    ((0, 12), (18, 18), (36, 12), (48, 18), (66, 24)),
+]
+LEANS = [(2, 6), (1, 12)]  # (weight, steps): how far a note comes before its bar line
+LEAN_CHANCE = 0.5
 ECHOES = [(), ((12, 36),), ((0, 36),), ((18, 30),)]
 # Two bars per letter. A and B are phrases, E is the ending, "." is (almost) only chords.
 FORMS = [(5, "ABAE"), (3, "A.AE"), (2, ".ABE"), (1, "AB.E")]
@@ -52,10 +76,34 @@ CONTOURS = {
 
 
 class Slot:
-    __slots__ = ("start", "dur", "target", "copy", "last")
+    __slots__ = ("start", "dur", "target", "copy", "last", "ahead")
 
-    def __init__(self, start, dur, target, copy=None, last=False):
+    def __init__(self, start, dur, target, copy=None, last=False, ahead=False):
         self.start, self.dur, self.target, self.copy, self.last = start, dur, target, copy, last
+        self.ahead = ahead  # belongs to the chord of the next bar
+
+
+def lean(rng, parts):
+    """Start some notes before their bar line and hold them across it.
+
+    parts: [[(start, dur)]] per two bars, in steps from the beginning. Only the first note of
+    a bar can lean, up to a beat ahead of the bar line, and it still ends where it did. The
+    very first note stays: the opening bars belong to the chords."""
+    parts = [list(part) for part in parts]
+    order = [(i, k) for i, part in enumerate(parts) for k in range(len(part))]
+    for (i, k), (h, j) in zip(order[1:], order):
+        start, dur = parts[i][k]
+        before, held = parts[h][j]
+        line = start // BAR * BAR
+        if start - line > BEAT or before >= line or rng.random() >= LEAN_CHANCE:
+            continue
+        new = line - weighted(rng, LEANS)
+        room = new - before - (6 if k == 0 else 0)  # a new phrase starts after a short breath
+        if room < 6:
+            continue
+        parts[h][j] = (before, min(held, room))
+        parts[i][k] = (new, start + dur - new)
+    return parts
 
 
 def interval_cost(d, gap):
@@ -83,13 +131,21 @@ def triple_cost(a, b, c):
     return cost
 
 
+def chord_bar(start, dur):
+    """The bar whose chord a note belongs to: the next one for notes that start in the last beat
+    and are held across the bar line, otherwise the one it is mostly heard with."""
+    first = start // BAR
+    over = start + dur - (first + 1) * BAR
+    return first + 1 if over > 0 and (over * 2 > dur or start % BAR >= BAR - BEAT) else first
+
+
 def unary_cost(slot, p, bars):
     """bars: list of (chord, voicing, bass) per bar."""
     end = slot.start + slot.dur
     first = slot.start // BAR
     # A note tied over the bar line belongs to the chord it is mostly heard with.
     over = max(0, end - (first + 1) * BAR)
-    index = first + 1 if over * 2 > slot.dur and first + 1 < len(bars) else first
+    index = first + 1 if (slot.ahead or over * 2 > slot.dur) and first + 1 < len(bars) else first
     chord, voicing, _ = bars[index]
     pc = p % 12
     long = slot.dur >= 12
@@ -167,43 +223,50 @@ def melody_ok(notes):
             and 5 <= max(pitches) - min(pitches) <= 12 and len(set(pitches)) >= 4)
 
 
-def write_melody(rng, bars, shapes, forms, tries=200, also=None):
+def write_melody(rng, bars, shapes, forms, tries=200, also=None, flow=None):
     """Redraw until the line meets the limits. Same rule for every seed; tries are recorded.
 
-    `also`: one more condition on the line, if any."""
+    `also`: one more condition on the line, if any. `flow`: see draw_melody."""
     for attempt in range(1, tries + 1):
-        notes, info = draw_melody(rng, bars, shapes, forms)
-        if melody_ok(notes) and (also is None or also(notes)):
+        notes, info = draw_melody(rng, bars, shapes, forms, flow)
+        if notes and melody_ok(notes) and (also is None or also(notes)):
             return notes, {**info, "melody_tries": attempt}
     raise RuntimeError("no melody within the limits")
 
 
-def draw_melody(rng, bars, shape_choices, forms):
+def draw_melody(rng, bars, shape_choices, forms, flow=None):
     """shape_choices: contours allowed for phrase A and phrase B. forms: weighted phrase orders.
 
-    bars: 8 x (chord, voicing, bass). Returns (notes, info); notes are (start, dur, pitch)."""
+    bars: 8 x (chord, voicing, bass). Returns (notes, info); notes are (start, dur, pitch).
+    flow: None, or a dict: "spread" picks cells with notes in both bars, and "fits" is a test of
+    the rhythm after notes were moved ahead of their bar lines, given [[(start, dur)]] per two
+    bars. Without a fitting rhythm the notes are None."""
+    cells, endings = (SPREAD_CELLS, SPREAD_ENDINGS) if flow and flow["spread"] else (CELLS, ENDINGS)
     form = weighted(rng, forms)
     centre = rng.choice([66, 67, 68, 69, 70])
-    cell_a = rng.choice(CELLS)
-    cell_b = cell_a if rng.random() < 0.45 else rng.choice(CELLS)
-    rhythm = {"A": cell_a, "B": cell_b, "E": rng.choice(ENDINGS), ".": rng.choice(ECHOES)}
+    cell_a = rng.choice(cells)
+    cell_b = cell_a if rng.random() < 0.45 else rng.choice(cells)
+    rhythm = {"A": cell_a, "B": cell_b, "E": rng.choice(endings), ".": rng.choice(ECHOES)}
     if form[0] == ".":
         rhythm["."] = ()
     shapes = {"A": rng.choice(shape_choices["A"]), "B": rng.choice(shape_choices["B"]),
               "E": rng.choice(["fall", "fall", "arch"]), ".": "level"}
     landing = rng.choice([64, 67, 67, 69, 71, 72])
+    parts = [[(part * 2 * BAR + start, dur) for start, dur in rhythm[letter]] for part, letter in enumerate(form)]
+    if flow:
+        parts = lean(rng, parts)
+        if not flow["fits"](parts):
+            return None, None
     notes, played_a = [], None
-    for part, letter in enumerate(form):
-        offset = part * 2 * BAR
-        cell = rhythm[letter]
+    for letter, cell in zip(form, parts):
         if not cell:
             continue
         slots = []
         for k, (start, dur) in enumerate(cell):
             t = k / max(1, len(cell) - 1)
             copy = played_a[k] if letter == "A" and played_a else None
-            slots.append(Slot(offset + start, dur, centre + CONTOURS[shapes[letter]](t) + rng.gauss(0, 0.8), copy,
-                              last=k == len(cell) - 1))
+            slots.append(Slot(start, dur, centre + CONTOURS[shapes[letter]](t) + rng.gauss(0, 0.8), copy,
+                              last=k == len(cell) - 1, ahead=bool(flow) and chord_bar(start, dur) > start // BAR))
         if letter == "E":
             slots[-1].target = landing
         before = notes[-1][2] if notes else None
@@ -211,7 +274,7 @@ def draw_melody(rng, bars, shape_choices, forms):
         if letter == "A" and played_a is None:
             played_a = line
         notes += [(s.start, s.dur, p) for s, p in zip(slots, line)]
-    info = {"form": form, "cell_a": CELLS.index(cell_a), "cell_b": CELLS.index(cell_b),
-            "ending": ENDINGS.index(rhythm["E"]), "shape_a": shapes["A"], "shape_b": shapes["B"],
+    info = {"form": form, "cell_a": cells.index(cell_a), "cell_b": cells.index(cell_b),
+            "ending": endings.index(rhythm["E"]), "shape_a": shapes["A"], "shape_b": shapes["B"],
             "shape_e": shapes["E"], "centre": centre}
     return notes, info

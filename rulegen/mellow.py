@@ -3,9 +3,9 @@ import random
 from dataclasses import asdict, dataclass
 
 from . import theory
-from .bass import roots_clear, write_bass
-from .melody import FORMS, SPARSE_START, write_melody
-from .theory import BAR, CHORDS, FAMILY, PROGRESSIONS
+from .bass import BUSY, ringing, roots_clear, rubs, write_bass
+from .melody import FORMS, SPARSE_START, chord_bar, write_melody
+from .theory import BAR, BEAT, CHORDS, FAMILY, PROGRESSIONS
 
 BARS = 8
 
@@ -47,7 +47,14 @@ RULES[4] = {
     "forms": [(1, ".ABE")],  # the first two bars are always left to the chords
     "bass_line": 60,  # basic velocity; the piano leaves its own low notes out
 }
-LATEST = 3  # piano alone; version 4 has to be asked for
+# Versions 5 and 6 keep everything of version 4 for the same seed (chords, piano part, bass line,
+# tempo, swing, key) and only write a new melody, so the melodies can be compared on their own.
+# Version 5: phrases may start before the bar line, and notes are held across bar lines.
+RULES[5] = {**RULES[4], "backing": 4, "spread": False}
+# Version 6: version 5, with the notes spread over both bars of a phrase.
+RULES[6] = {**RULES[5], "spread": True}
+ACROSS = (2, 4)  # notes held over a bar line in eight bars: some, but not at every bar line
+LATEST = 3  # piano alone; versions 4 to 6 have to be asked for
 
 
 @dataclass
@@ -101,8 +108,60 @@ def comp_bar(bar, pattern, chord, voicing, bass, melody_onsets, touch):
     return notes
 
 
+def melody_notes(melody, level):
+    top, low = max(m[2] for m in melody), min(m[2] for m in melody)
+    notes = []
+    for start, dur, pitch in melody:
+        arc = 4 * (pitch - low) / max(1, top - low)  # higher notes a little louder, never sudden
+        soft = -2 if dur <= 6 else 0
+        notes.append(Note(start, dur, pitch, int(round(level + arc + soft)), "melody"))
+    return notes
+
+
+def replace_melody(phrase, version):
+    """A new melody over the unchanged piano part and bass line of `phrase`."""
+    rules, old = RULES[version], phrase["meta"]
+    rng = random.Random(f"mellow-melody-{version}-{old['seed']}")
+    loop = [CHORDS[c] for c in old["chords"]]
+    n = len(loop)
+    bars = [(loop[b % n], tuple(old["voicings"][b % n]), old["bass"][b % n]) for b in range(BARS)]
+    backing = [x for x in phrase["notes"] if x.voice != "melody"]
+    struck = {(x.start, x.pitch) for x in backing}
+    echoes = {x.start for x in backing if x.voice == "echo"}
+    extras = {x.start for x in phrase["bass"] if x.start % BAR}
+    under = [(x.start, x.start + x.dur, x.pitch, x.pitch % 12 == bars[x.start // BAR][0].root) for x in phrase["bass"]]
+
+    def fits(parts):
+        """The rhythm leaves room for the parts that are already there, and does what this version is about."""
+        starts = [start for part in parts for start, _ in part]
+        across = sum(start // BAR < (start + dur - 1) // BAR for part in parts for start, dur in part)
+        count = [sum(s // BAR == b for s in starts) for b in range(BARS)]
+        voices = [part for part in parts if part]
+        return (not any(abs(s - e) < 6 for s in starts for e in echoes)
+                and not any(0 < abs(s - e) < 6 for s in starts for e in extras)
+                and not any(count[e // BAR] >= BUSY for e in extras)
+                and any(part[0][0] % BAR >= BAR - BEAT for part in voices[1:])  # a phrase starts early
+                and ACROSS[0] <= across <= ACROSS[1] and max(count) <= BUSY
+                and (not rules["spread"] or min(count[voices[0][0][0] // BAR:]) > 0))
+
+    def clear(line):
+        """The pitches stay inside the key already chosen, fit the chords, and rub against nothing."""
+        pitches, held = [p for _, _, p in line], ringing([(*m, "melody") for m in line])
+        return (max(pitches) + old["transpose"] <= 74 and min(pitches) + old["transpose"] >= 57
+                and not any((start, p) in struck for start, _, p in line)
+                and not any(rubs(p, start, end, held, root) for start, end, p, root in under)
+                and all(p % 12 in bars[chord_bar(start, dur)][0].good for start, dur, p in line if dur >= 12))
+
+    melody, info = write_melody(rng, bars, rules["shapes"], rules["forms"], tries=5000, also=clear,
+                                flow={"spread": rules["spread"], "fits": fits})
+    notes = sorted(backing + melody_notes(melody, rules["touch"]["melody"]), key=lambda x: (x.start, x.pitch))
+    return {**phrase, "meta": {**old, "version": version, **info}, "notes": notes}
+
+
 def generate(seed, version=LATEST):
     rules = RULES[version]
+    if "backing" in rules:
+        return replace_melody(generate(seed, rules["backing"]), version)
     rng = random.Random(f"mellow-{version}-{seed}")
     _, tonic, names = theory.weighted(rng, [(p[0], p) for p in PROGRESSIONS])
     loop = [CHORDS[rng.choice(FAMILY[n])] for n in names]
@@ -124,10 +183,7 @@ def generate(seed, version=LATEST):
         notes += comp_bar(b, pattern, chord, voicing, bass, onsets, rules["touch"])
     top = max(m[2] for m in melody)
     low = min(m[2] for m in melody)
-    for start, dur, pitch in melody:
-        arc = 4 * (pitch - low) / max(1, top - low)  # higher notes a little louder, never sudden
-        soft = -2 if dur <= 6 else 0
-        notes.append(Note(start, dur, pitch, int(round(rules["touch"]["melody"] + arc + soft)), "melody"))
+    notes += melody_notes(melody, rules["touch"]["melody"])
     # One key can only be struck once at a time: the melody takes it over from the chord.
     taken = {(m[0], m[2]) for m in melody}
     notes = [x for x in notes if x.voice == "melody" or (x.start, x.pitch) not in taken]

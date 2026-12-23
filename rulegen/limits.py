@@ -91,3 +91,41 @@ def bass_problems(phrase, piano, bass):
         "semitone rub with the piano": bool(harsh),
     }
     return [name for name, bad in checks.items() if bad]
+
+
+def melody_problems(phrase, piano, bass):
+    """Checks for melodies that lean over bar lines (versions 5 and 6), on top of problems() and
+    bass_problems(). piano, bass: played notes."""
+    meta = phrase["meta"]
+    line = [n for n in phrase["notes"] if n.voice == "melody"]
+    backing = [n for n in phrase["notes"] if n.voice != "melody"]
+    chord = lambda b: CHORDS[meta["chords"][b % len(meta["chords"])]]  # noqa: E731
+    count = [sum(n.start // BAR == b for n in line) for b in range(8)]
+    first = 2 * next(i for i, letter in enumerate(meta["form"]) if letter != ".")
+    across, wrong = [], 0
+    for n in line:
+        bar, after = n.start // BAR, n.start + n.dur - (n.start // BAR + 1) * BAR
+        if after > 0:
+            across.append(n)
+        in_last_beat = n.start % BAR >= 36
+        home = bar + 1 if after > 0 and (in_last_beat or 2 * after > n.dur) else bar
+        wrong += n.dur >= 12 and n.pitch % 12 not in chord(home).good
+    sung = [x for x in piano if x[4] == "melody"]
+    # A phrase starts where the line has waited, or where a new two-bar part begins.
+    early = [n for before, n in zip(line, line[1:]) if n.start % (2 * BAR) >= 2 * BAR - 12 and n.start - before.start >= 12]
+    checks = {
+        "melody in the opening bars": any(n.start < first * BAR for n in line),
+        "melody notes overlap": any(a.start + a.dur > b.start for a, b in zip(line, line[1:])),
+        "melody runs past the end": any(n.start + n.dur > 8 * BAR for n in line),
+        "held note does not fit its chord": wrong > 0,
+        "melody and piano strike the same key together": bool({(n.start, n.pitch) for n in line} & {(n.start, n.pitch) for n in backing}),
+        "melody crowds a chord echo": any(abs(n.start - e.start) < 6 for n in line for e in backing if e.voice == "echo"),
+        "melody just beside a bass note": any(0 < abs(n.start - b.start) < 6 for n in line for b in phrase["bass"] if b.start % BAR),
+        "no phrase starts early": not early,
+        "too few or too many notes over a bar line": not 2 <= len(across) <= 4,
+        "bar without melody": meta["version"] >= 6 and min(count[first:]) == 0,
+        "melody too busy": max(count) > BUSY or sum(count) > 3 * (8 - first),
+        "melody notes smear": any(a[1] - b[0] > 0.2 for a, b in zip(sung, sung[1:])),
+        "melody below the bass": min(x[2] for x in sung) <= max(x[2] for x in bass),
+    }
+    return [name for name, bad in checks.items() if bad]

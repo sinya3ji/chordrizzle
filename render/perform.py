@@ -96,10 +96,10 @@ def perform(phrase, tail=2.6):
     line = sorted((t, n) for t, n in played if n[4] == "melody")
     for t, (start, dur, pitch, vel, voice) in played:
         change = (start // BAR + 1) * BAR
-        if change >= end_grid:
+        later = [x for x, _ in line if x > t + 0.02] if voice == "melody" else []
+        if change >= end_grid and not later:
             end = total_end + 0.8
         elif voice == "melody":
-            later = [x for x, _ in line if x > t + 0.02]
             end = clock(start + dur) + 0.08
             if later:
                 end = min(max(end, min(later[0] + 0.05, end + 0.25)), later[0] + 0.12)
