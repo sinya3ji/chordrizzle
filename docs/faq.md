@@ -103,5 +103,5 @@ changes.
 
 **What is the licence?**
 The code is under the MIT licence (see `LICENSE`). The samples are not part of the repository
-and keep their own licence, which is CC0 1.0 for all of them. The terms for generated notes,
-for the dataset and for model weights are not decided yet; the README says where that stands.
+and keep their own licence, which is CC0 1.0 for all of them. Generated notes, the dataset,
+the audio examples and the model weights are CC0 1.0 (public domain); see the README.

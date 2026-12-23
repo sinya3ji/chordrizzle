@@ -215,11 +215,12 @@ CREDITS.md      every outside source, with address, checksum and licence
 | Code | this repository | MIT (see `LICENSE`) |
 | Piano, bass and drum samples | downloaded by `scripts/fetch_*.py`; not in the repository | CC0 1.0, see [CREDITS.md](CREDITS.md) |
 | Python packages | PyPI | listed in [CREDITS.md](CREDITS.md) |
-| Training data | written by `rulegen/`, rebuilt by `scripts/make_dataset.py` | to be decided |
-| Generated notes, audio examples, model weights | this project | to be decided |
+| Training data | written by `rulegen/`, rebuilt by `scripts/make_dataset.py` | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Generated notes, audio examples, model weights | this project | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
-**To be decided:** the licence for the dataset, for notes written by the rules or the model,
-and for the model weights has not been chosen yet. This section will say so when it has.
+The dataset, the notes written by the rules or by the model, the audio examples in `examples/`
+and the released model weights are dedicated to the public domain under CC0 1.0: use them for
+anything, without asking and without credit.
 
 ## Limits
 

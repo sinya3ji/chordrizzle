@@ -174,10 +174,10 @@ CREDITS.md      每一個外部來源：網址、檢查碼、授權
 | 程式 | 這個 repo | MIT（見 `LICENSE`） |
 | 鋼琴、BASS、鼓的取樣 | 由 `scripts/fetch_*.py` 下載；不在 repo 裡 | CC0 1.0，見 [CREDITS.md](CREDITS.md) |
 | Python 套件 | PyPI | 列在 [CREDITS.md](CREDITS.md) |
-| 訓練資料 | `rulegen/` 寫的，用 `scripts/make_dataset.py` 重做 | 待定 |
-| 產生的音符、試聽範例、模型權重 | 這個專案 | 待定 |
+| 訓練資料 | `rulegen/` 寫的，用 `scripts/make_dataset.py` 重做 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 產生的音符、試聽範例、模型權重 | 這個專案 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
-**待定：** 資料集、規則或模型寫出的音符、模型權重的授權還沒決定。決定後會寫在這一節。
+資料集、規則或模型寫出的音符、`examples/` 裡的試聽範例，以及發佈的模型權重，都以 CC0 1.0 放進公有領域：可以用在任何地方，不必詢問，也不必標示出處。
 
 ## 限制
 
@@ -185,7 +185,7 @@ CREDITS.md      每一個外部來源：網址、檢查碼、授權
 - 移調前只有兩個調（C 大調和 A 小調）、11 種和弦、20 組和弦進行。
 - 模型不知道樂句最後會用哪個調播放。它寫的整段樂句裡，大約三分之一要由程式換到另一個調，BASS 才會落在音域內。
 - 只在一台機器上訓練和檢查。規則在哪裡都給出同樣的音符；模型在不同的 PyTorch 版本上可能選到不同的音。
-- 只在 Linux、Python 3.12 上測試過。取樣下載是用本機已有的同一批檔案核對的，測試流程也還沒有在 GitHub 上實際跑過。
+- 只在 Linux、Python 3.12 上測試過。三個取樣下載腳本和 GitHub 上的測試流程都各實際跑過一次。
 
 ## 路線圖
 
