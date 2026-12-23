@@ -231,8 +231,8 @@ anything, without asking and without credit.
   range.
 - Trained and checked on one machine. The rules give the same notes everywhere; the model
   may choose other notes with another PyTorch version.
-- Tested on Linux and Python 3.12 only. The sample downloads were checked against local
-  copies of the same files, and the test workflow has not yet run on GitHub.
+- Tested on Linux and Python 3.12 only. The three sample download scripts and the test
+  workflow on GitHub have each been run once.
 
 ## Roadmap
 
